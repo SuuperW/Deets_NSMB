@@ -1,0 +1,12 @@
+bin
+obj
+.vs
+**.user
+
+deets_nsmb_config.json
+
+# sym linked
+BizHawkDev
+BizHawkRelease
+# this would probably should be a git submodule...
+libNW
