@@ -117,7 +117,6 @@ namespace Deets_NSMB
 				_drawRequired = true;
 				return;
 			}
-			_drawRequired = false;
 
 			Invalidate(new Rectangle(Padding.Left, Padding.Top, _drawWidth, _drawHeight));
 		}
@@ -246,6 +245,48 @@ namespace Deets_NSMB
 		[Description("Occurs when a node's Expanded property changes")]
 		public event NodeExpandEvent? NodeExpandedChanged;
 		public delegate void NodeExpandEvent(Tree sender, NodeEventArgs e);
+
+		public IEnumerable<TreeNode> AllNodes
+		{
+			get
+			{
+				if (_root.Children.Count == 0) yield break;
+				List<int> indexes = new();
+				List<TreeNode> nodes = new();
+				TreeNode current = _root;
+				do
+				{
+					if (current.Children.Count != 0)
+					{
+						indexes.Add(0);
+						nodes.Add(current);
+						current = current.Children[0];
+
+						yield return current;
+					}
+					else
+					{
+						// next sibling
+						int index = indexes[indexes.Count - 1];
+						TreeNode node = nodes[nodes.Count - 1];
+						index++;
+						if (node.Children.Count >= index)
+						{
+							// it doesn't have one
+							indexes.RemoveAt(indexes.Count - 1);
+							nodes.RemoveAt(nodes.Count - 1);
+						}
+						else
+						{
+							current = node.Children[index];
+							indexes[indexes.Count - 1] = index;
+
+							yield return current;
+						}
+					}
+				} while (indexes.Count != 0);
+			}
+		}
 
 		// --- selection ---
 		private TreeNode? _lastSelectedNode;
@@ -463,7 +504,7 @@ namespace Deets_NSMB
 
 		protected override void OnMouseDown(MouseEventArgs e)
 		{
-			if (CurrentMouseNode != null && e.Button == MouseButtons.Left)
+			if (CurrentMouseNode != null && (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right))
 			{
 				int nodeX = CurrentMouseNode.NestingLevel * NodeIndentation;
 				int endBoxX = nodeX + _boxWidth;
@@ -990,6 +1031,9 @@ namespace Deets_NSMB
 
 		protected override void OnPaint(PaintEventArgs e)
 		{
+			_drawRequired = false;
+			_invalidations.Clear();
+
 			e.Graphics.Clear(BackColor);
 
 			int index = _nodeYs.BinarySearch(_vBar.Value + e.ClipRectangle.Top);
@@ -1002,6 +1046,13 @@ namespace Deets_NSMB
 				DrawNode(_nodesByY[index], e.Graphics, _nodeYs[index] - _vBar.Value);
 				index++;
 			}
+		}
+
+		private List<Rectangle> _invalidations = new();
+		private void ScheduleInvalidate(Rectangle rect)
+		{
+			if (_changeBegins == 0) Invalidate(rect);
+			else _invalidations.Add(rect);
 		}
 
 		private static Brush _highlightBrush = new SolidBrush(SystemColors.MenuHighlight);
@@ -1045,7 +1096,7 @@ namespace Deets_NSMB
 			if (top > _drawHeight + Padding.Top) return;
 			if (bot < 0) return;
 
-			Invalidate(new Rectangle(0, top, Width, NodeHeight));
+			ScheduleInvalidate(new Rectangle(0, top, Width, NodeHeight));
 		}
 
 		private int _changeBegins = 0;
@@ -1065,7 +1116,13 @@ namespace Deets_NSMB
 			if (_changeBegins == 0)
 			{
 				this.ResumeDrawing();
+				// We don't clear any state here: a later call to BeginChange -> SuspendDrawing can still happen before OnPaint, and that would cancel the invalidations ... so we'll need to do them again
 				if (_drawRequired) FastDraw();
+				else
+				{
+					foreach (Rectangle r in _invalidations)
+						Invalidate(r);
+				}
 				if (_recalcScrollNeeded) RecalculateScrollBars();
 			}
 		}

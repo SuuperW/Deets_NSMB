@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Windows.Forms;
 
@@ -27,135 +28,56 @@ namespace Deets_NSMB
 		[RequiredService]
 		public IEmulator Emulator { get; set; } = null!;
 
-		private ITypeLibrary _typeLibrary;
-		private SymbolSet _symbols;
-
 		private JsonObject _config;
 
-		private ListBox ObjectsListBox;
 		private class ObjectForListBox
 		{
-			public Instance obj;
-			public string description;
-			public override string ToString() => description;
+			public required Instance obj;
+			public required string description;
+			public required uint guid;
+			public required int spawnFrame;
 
-			public ObjectForListBox(Instance obj, string description)
-			{
-				this.obj = obj;
-				this.description = description;
-			}
+			public override string ToString() => description;
 		}
 
-		private Dictionary<uint, Instance> _objects = new();
+		private SortedDictionary<uint, Instance> _objects = new();
 
 		private List<ObjectDeetsForm> _forms = new();
 
+		private BasicWatchesData? _currentWatchData;
+		private Dictionary<int, BasicWatchesData?> _recordedData = new();
+		private Dictionary<int, BasicWatchesData?> _mostRecentData = new();
+		private bool _recording = false;
+
 		public MyToolForm()
 		{
-			// must embed the config?
 			_config = JsonNode.Parse(File.ReadAllText("../ExternalTools/deets_nsmb_config.json"))?.AsObject() ?? throw new Exception();
 			string nsmb_lib = (string?)_config["nsmb_lib"] ?? throw new Exception();
-			_typeLibrary = new TypeLibrary(nsmb_lib);
 
-			_symbols = new();
-			string symbolsPath = Path.Combine(nsmb_lib, "symbols.txt");
-			if (File.Exists(symbolsPath))
-				LoadSymbols(symbolsPath);
-			else
-			{
-				symbolsPath = Path.Combine(nsmb_lib, "symbols");
-				if (Directory.Exists(symbolsPath))
-				{
-					foreach (string spath in Directory.GetFiles(symbolsPath, "*", SearchOption.AllDirectories))
-						LoadSymbols(spath);
-				}
-			}
+			InitializeComponents();
 
-			this.Size = new(280, 330);
-
-			ObjectsListBox = new();
-			ObjectsListBox.Location = new(3, 3);
-			ObjectsListBox.Size = new(200, 290);
-			ObjectsListBox.DoubleClick += ObjectsListBox_DoubleClick;
-			Controls.Add(ObjectsListBox);
-
-			ActorFunctions.Add((int)ObjectClassID.QuickSnow, ProcessQuickSnow);
-
-			_camData[0] = new() { frame = -1, x = 0, y = 0, scale = 0 };
-			_camData[1] = _camData[0];
-			_camData[2] = _camData[0];
+			ActorFunctions.Add((int)ObjectClassID.SnowBank, ProcessSnowBank);
 		}
 
 		private void ObjectsListBox_DoubleClick(object sender, EventArgs e)
 		{
-			Instance? obj = (ObjectsListBox.SelectedItem as ObjectForListBox)?.obj;
+			Instance? obj = (_objectsListBox.SelectedItem as ObjectForListBox)?.obj;
 			if (obj == null) return;
-			ObjectDeetsForm form = new(obj, _typeLibrary, Memory);
+			ObjectDeetsForm form = new(obj, G.Library, Memory);
 			_forms.Add(form);
 			form.FormClosed += (_, _) => _forms.Remove(form);
 			form.Show();
 		}
 
-		private void LoadSymbols(string path)
-		{
-			string[] fileContents = File.ReadAllLines(path);
-			foreach (string line in fileContents)
-			{
-				if (string.IsNullOrWhiteSpace(line)) continue;
-				string trimmed = line.Trim();
-
-				string[] parts = trimmed.Split(' ');
-				if (parts.Length != 3) throw new Exception($"Invalid symbol line: {trimmed}");
-
-				if (parts[0].StartsWith("0x")) parts[0] = parts[0].Substring(2);
-				uint address = Convert.ToUInt32(parts[0], 16);
-
-				FieldType type = _typeLibrary.GetType(parts[2]) ?? throw new Exception($"Unknown type {parts[2]}");
-				_symbols.Add(parts[1], new Field() {
-					name = parts[1],
-					offset = address,
-					type = type
-				});
-			}
-		}
-
-		private class CamData
-		{
-			public required fx32 x;
-			public required fx32 y;
-			public required fx32 scale;
-			public required int frame;
-
-			public Rectangle TransformToEmuSurface(fx32 x, fx32 y, fx32 width, fx32 height)
-			{
-				if (scale.ReinterpretInt() == 0) return new(0, 0, 0, 0);
-				// width and height are minus 1 because BizHawk does +1 for all sizes
-				return new(
-					x: ((x - this.x) / scale).Truncate(),
-					y: ((-y - this.y) / scale).Truncate(),
-					width: (width * 2.0 / scale).Truncate() - 1,
-					height: (height * 2.0 / scale).Truncate() - 1);
-			}
-
-			public Point TransformToEmuSurface(fx32 x, fx32 y)
-			{
-				if (scale.ReinterpretInt() == 0) return new(0, 0);
-				return new(
-					x: ((x - this.x) / scale).Truncate(),
-					y: ((-y - this.y) / scale).Truncate());
-			}
-		}
-		private CamData[] _camData = new CamData[3];
+		private Dictionary<int, CamData> _camData = new();
 
 		private void GetGeneralGameInfo()
 		{
-			fx32 camX = (fx32)StructReader.Get("Stage::cameraX.0", Memory, _symbols).GetInstance();
-			fx32 camY = (fx32)StructReader.Get("Stage::cameraY.0", Memory, _symbols).GetInstance();
-			fx32 camScale = (fx32)StructReader.Get("Stage::cameraScale", Memory, _symbols).GetInstance();
+			fx32 camX = (fx32)StructReader.Get("Stage::cameraX.0", Memory, G.Symbols).GetInstance();
+			fx32 camY = (fx32)StructReader.Get("Stage::cameraY.0", Memory, G.Symbols).GetInstance();
+			fx32 camScale = (fx32)StructReader.Get("Stage::cameraScale.0", Memory, G.Symbols).GetInstance();
 
-			_camData[0] = _camData[1];
-			_camData[1] = _camData[2];
-			_camData[2] = new()
+			_camData[Emulator.Frame] = new()
 			{
 				frame = Emulator.Frame,
 				x = camX,
@@ -166,47 +88,84 @@ namespace Deets_NSMB
 
 		private CamData GetDelayedCameraData()
 		{
-			if (_camData[0].frame != -1) return _camData[0];
-			if (_camData[1].frame != -1) return _camData[1];
-			return _camData[2];
+			if (_camData.TryGetValue(Emulator.Frame - 2, out CamData cam)) return cam;
+			else return CamData.Empty;
 		}
 
 		private void ReadObjectsList()
 		{
 			// Idk why the list is called render or Process
-			ReadInfo list_ri = StructReader.Get("Game::renderProcess", Memory, _symbols);
+			ReadInfo list_ri = StructReader.Get("Game::renderProcess", Memory, G.Symbols);
 			if (list_ri.error != null) return;
 			Instance list = list_ri.GetInstance();
 
 			Instance firstNode = list.Get("first") ?? throw new NullReferenceException();
 
 			Instance node = firstNode;
-			Dictionary<uint, Instance> thisFrameObjects = new();
+			SortedDictionary<uint, Instance> thisFrameObjects = new();
 			while (Memory.ReadU32(node.address, ARM9.Bus) != 0)
 			{
 				Instance obj = node.Get("base.0")!;
-				thisFrameObjects.Add(obj.address, obj);
+				uint guid = (uint)obj.Get("guid")!;
+				thisFrameObjects.Add(guid, obj);
 				node = node.Get("next")!;
 			}
 
 			// spawn checks
 			List<Instance> spawnedObjects = new();
 			List<Instance> despawnedObjects = new();
-			foreach (var kvp in thisFrameObjects)
-				if (!_objects.ContainsKey(kvp.Key)) spawnedObjects.Add(kvp.Value);
-			foreach (var kvp in _objects)
-				if (!thisFrameObjects.ContainsKey(kvp.Key)) despawnedObjects.Add(kvp.Value);
+			foreach (var kvp in thisFrameObjects.Where(i => !_objects.ContainsKey(i.Key)))
+			{
+				spawnedObjects.Add(kvp.Value);
+
+				Instance obj = kvp.Value;
+				uint guid = kvp.Key;
+				int objType = (int)obj.Get("type")!;
+				string description;
+				if (objType == 2)
+				{
+					int objClassId = (int)kvp.Value.Get("id")!;
+					if (Enum.IsDefined(typeof(ObjectClassID), objClassId))
+						description = $"{guid}: actor, {Enum.GetName(typeof(ObjectClassID), objClassId)} at {obj.address:X}";
+					else
+						description = $"{guid}: actor, {objClassId} at {obj.address:X}";
+				}
+				else
+					description = $"{guid}: {objType} at {obj.address:X}";
+
+				_objectsListBox.Items.Add(new ObjectForListBox()
+				{
+					description = description,
+					guid = guid,
+					obj = obj,
+					spawnFrame = Emulator.Frame,
+				});
+			}
+			foreach (var kvp in _objects.Where(i => !thisFrameObjects.ContainsKey(i.Key)))
+			{
+				despawnedObjects.Add(kvp.Value);
+			}
 			_objects = thisFrameObjects;
-			ObjectsListBox.Items.Clear();
+
+			for (int i = 0; i < _objectsListBox.Items.Count; i++)
+			{
+				if (!_objects.ContainsKey(((ObjectForListBox)_objectsListBox.Items[i]).guid))
+				{
+					_objectsListBox.Items.RemoveAt(i);
+					i--;
+				}
+			}
 
 			// process
 			foreach (var kvp in _objects)
 			{
-				int objType = (int)kvp.Value.Get("type")!;
+				Instance obj = kvp.Value;
+				uint guid = kvp.Key;
+				int objType = (int)obj.Get("type")!;
 				if (objType == 2)
 				{
 					// actor
-					Instance actor = kvp.Value.Cast(_typeLibrary.GetType("Actor")!);
+					Instance actor = kvp.Value.Cast(G.Library.GetType("Actor")!);
 					int objClassId = (int)kvp.Value.Get("id")!;
 					if (ActorFunctions.TryGetValue(objClassId, out Action<Instance> func))
 					{
@@ -216,16 +175,10 @@ namespace Deets_NSMB
 					{
 						ProcessActor(actor);
 					}
-
-					if (Enum.IsDefined(typeof(ObjectClassID), objClassId))
-						ObjectsListBox.Items.Add(new ObjectForListBox(kvp.Value, $"actor, {Enum.GetName(typeof(ObjectClassID), objClassId)} at {kvp.Key:X}"));
-					else
-						ObjectsListBox.Items.Add(new ObjectForListBox(kvp.Value, $"actor, {objClassId} at {kvp.Key:X}"));
 				}
 				else
 				{
 					// 1: scene, 0: other
-					ObjectsListBox.Items.Add(new ObjectForListBox(kvp.Value, $"{objType} at {kvp.Key:X}"));
 				}
 			}
 		}
@@ -237,17 +190,94 @@ namespace Deets_NSMB
 
 		protected override void UpdateAfter()
 		{
-			Gui.DrawPixel(-5, -5, Color.Black); // BizHawk 2.11.1 bug
+			Gui.DrawPixel(-5, -5, Color.Black, DisplaySurfaceID.EmuCore); // BizHawk 2.11.1 bug
 
 			if (Emulator.Frame < 50) return; // hacky way to avoid doing stuff while booting?
 			GetGeneralGameInfo();
+			CamData cam = GetDelayedCameraData();
 
+			// objects
 			ReadObjectsList();
-
 			foreach (ObjectDeetsForm form in _forms)
 			{
+				if (_objects.TryGetValue(form.guid, out Instance obj))
+				{
+					int typeId = (int)obj.Get("id")!;
+					if (typeId != form.objectType)
+						form.UpdateInstance(null);
+					else
+						form.UpdateInstance(obj);
+				}
+				else
+					form.UpdateInstance(null);
+
 				form.UpdateDeets();
 			}
+			_currentWatchData = BasicWatchesData.Get(Memory);
+			if (_recording) _recordedData[Emulator.Frame] = _currentWatchData;
+			_mostRecentData[Emulator.Frame] = _currentWatchData;
+
+			// ghosts
+			int frame = Emulator.Frame + (int)_ghostOffsetBox.Value;
+			if (_drawMarioBox.Checked && _recordedData.TryGetValue(frame, out BasicWatchesData? recordedData) && recordedData != null)
+			{
+				G.DrawMario(recordedData.mario, cam, Gui, Color.Red);
+			}
+
+			// mario
+			if (_currentWatchData != null && _drawMarioBox.Checked)
+				G.DrawMario(_currentWatchData.mario, cam, Gui, Color.FromArgb(255, 0, 255, 0));
+
+			// basic deets
+			if (_drawBasicWatchesBox.Value == -1) Gui.ClearText();
+			else DrawBasicWatches();
+		}
+
+		private void DrawBasicWatches()
+		{
+			if (_drawBasicWatchesBox.Value == -1) return;
+
+			// background
+			Gui.DrawRectangle(0, 192, 256, 192, null, Color.FromArgb(0x60, 0, 0, 0), DisplaySurfaceID.EmuCore);
+
+			BasicWatchesData? current = _currentWatchData;
+			_mostRecentData.TryGetValue(Emulator.Frame - 1, out BasicWatchesData? previous);
+			if (_drawBasicWatchesBox.Value == 1)
+			{
+				int frame = Emulator.Frame + (int)_ghostOffsetBox.Value;
+				_recordedData.TryGetValue(frame, out current);
+				_recordedData.TryGetValue(frame - 1, out previous);
+			}
+
+			int baseY = 192 * 2;
+			if (current == null)
+			{
+				Gui.Text(10, 10 + baseY, "No data");
+				return;
+			}
+			
+			previous ??= BasicWatchesData.Empty();
+			Gui.Text(10, 10 + baseY, $"X: {BasicWatchBarFormat(current.mario.x, false)} ({BasicWatchBarFormat(current.mario.x - previous.mario.x)})");
+			Gui.Text(10, 30 + baseY, $"Y: {BasicWatchBarFormat(current.mario.y, false)} ({BasicWatchBarFormat(current.mario.y - previous.mario.y)})");
+			Gui.Text(10, 55 + baseY, $"X Sp: {BasicWatchBarFormat(current.velX)} ({BasicWatchBarFormat(current.velX - previous.velX)})");
+			Gui.Text(10, 75 + baseY, $"Y Sp: {BasicWatchBarFormat(current.velY)} ({BasicWatchBarFormat(current.velY - previous.velY)})");
+
+			Gui.Text(10, 100 + baseY, $"Frames: {current.frame}");
+		}
+
+		private string BasicWatchBarFormat(fx32 value, bool allowNegative = true)
+		{
+			int raw = value.ReinterpretInt();
+			bool negative = false;
+			if (raw < 0 && allowNegative)
+			{
+				negative = true;
+				raw = -raw;
+			}
+			int whole = (raw >> 12) & 0xf;
+			int part = raw & 0xfff;
+			return $"{(negative ? "-" : "")}{whole}|{part:D4}".PadLeft(7);
+
 		}
 	}
 }

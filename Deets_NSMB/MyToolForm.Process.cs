@@ -14,35 +14,36 @@ namespace Deets_NSMB
 
 		private void ProcessActor(Instance actor)
 		{
+			if (!_drawObjectsBox.Checked) return;
+
 			CamData cam = GetDelayedCameraData();
 			if (cam.frame == -1) return;
 
 			Instance actorCategory = actor.Get("actorCategory")!;
 			if (((int)actorCategory & 0x80) != 0) // StageEntity
 			{
-				Collider collider = Collider.Read(actor.Cast(_typeLibrary.GetType("StageEntity")!));
+				Collider collider = Collider.Read(actor.Cast(G.Library.GetType("StageEntity")!));
 				if (collider.width.ReinterpretInt() == 0) return;
 				// draw it
 				fx32 left = collider.x - collider.width;
 				fx32 top = collider.y + collider.height;
-				Rectangle rect = cam.TransformToEmuSurface(left, top, collider.width, collider.height);
+				Rectangle rect = cam.TransformToEmuSurface(left, top, collider.width * 2, collider.height * 2);
 				Gui.DrawRectangle(rect.X, rect.Y, rect.Width, rect.Height,
 					line: Color.Red,
 					surfaceID: DisplaySurfaceID.EmuCore);
 			}
 		}
 
-		private void ProcessQuickSnow(Instance quickSnow)
+		private void ProcessSnowBank(Instance snowBank)
 		{
 			CamData cam = GetDelayedCameraData();
 			if (cam.frame == -1) return;
-			quickSnow = quickSnow.Cast(_typeLibrary.GetType("QuickSnow")!);
+			snowBank = snowBank.Cast(G.Library.GetType("SnowBank")!);
 
-			//Gui.DrawRectangle((int)(double)quickSnow.Get("position.x")!, (int)(double)quickSnow.Get("position.y")!, 20, 20, Color.Black, null, DisplaySurfaceID.EmuCore);
-			fx32 baseX = (fx32)quickSnow.Get("position.x")!;
-			fx32 baseY = (fx32)quickSnow.Get("position.y")!;
+			fx32 baseX = (fx32)snowBank.Get("position.x")!;
+			fx32 baseY = (fx32)snowBank.Get("position.y")!;
 			
-			Instance segment = quickSnow.Get("segments.0")!;
+			Instance segment = snowBank.Get("segments.0")!;
 			int segmentId = 0;
 			while (true)
 			{
@@ -59,7 +60,7 @@ namespace Deets_NSMB
 				if (Memory.ReadU32(nextPtr.address) == 0)
 					break;
 				segmentId++;
-				segment = quickSnow.Get($"segments.{segmentId}")!;
+				segment = snowBank.Get($"segments.{segmentId}")!;
 			}
 		}
 	}

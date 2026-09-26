@@ -31,9 +31,14 @@
 		<Reference Include="BizHawk.WinForms.Controls" HintPath="$(BIZHAWK_HOME)dll/BizHawk.WinForms.Controls.dll" />
 	</ItemGroup>
 	<ItemGroup>
-	  <None Update="deets_nsmb_config.json">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </None>
+		<Compile Update="MyToolForm.cs" />
+		<Compile Update="MyToolForm.Controls.cs" DependentUpon="MyToolForm.cs" />
+		<Compile Update="MyToolForm.Process.cs" DependentUpon="MyToolForm.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<None Update="deets_nsmb_config.json">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
 	</ItemGroup>
 	<Target Name="PostBuild" AfterTargets="PostBuildEvent">
 		<Copy SourceFiles="$(OutputPath)$(MSBuildProjectName).dll" DestinationFolder="$(BIZHAWK_DATA_HOME)ExternalTools" />

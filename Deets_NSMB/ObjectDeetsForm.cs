@@ -11,12 +11,15 @@ namespace Deets_NSMB
 {
 	internal class ObjectDeetsForm : Form
 	{
-		private Instance _obj;
+		private Instance? _obj;
 		private IMemoryApi _memory;
 
 		private Tree _deetsTree;
-		private TreeNode rootNode;
-		private ContextMenuStrip treeContextMenu;
+		private TreeNode _rootNode;
+		private ContextMenuStrip _treeContextMenu;
+
+		public uint guid;
+		public int objectType;
 
 		private class NodeInfo
 		{
@@ -28,25 +31,12 @@ namespace Deets_NSMB
 		public ObjectDeetsForm(Instance obj, ITypeLibrary typeLibrary, IMemoryApi memoryApi)
 		{
 			if (obj.type.Name == "Base")
-			{
-				int objClassId = (int)obj.Get("id")!;
-				if (Enum.IsDefined(typeof(ObjectClassID), objClassId))
-				{
-					string objTypeName = Enum.GetName(typeof(ObjectClassID), objClassId);
-					FieldType? ft = typeLibrary.GetType(objTypeName);
-					if (ft != null)
-					{
-						obj = obj.Cast(ft);
-					}
-					else
-					{
-						// check and cast to actor?
-					}
-				}
-			}
+				obj = G.GetBaseSupertype(obj);
 
 			_obj = obj;
 			_memory = memoryApi;
+			guid = (uint)obj.Get("guid")!;
+			objectType = (int)obj.Get("id")!;
 
 			_deetsTree = new()
 			{
@@ -60,19 +50,19 @@ namespace Deets_NSMB
 			_deetsTree.Width = this.ClientSize.Width - _deetsTree.Margin.Right - _deetsTree.Left;
 			_deetsTree.Height = this.ClientSize.Height - _deetsTree.Margin.Bottom - _deetsTree.Top;
 
-			Text = $"{obj.type.Name} at {obj.address:X}";
+			Text = $"{guid}: {obj.type.Name} at {obj.address:X}";
 			
 			NodeInfo ni = new() { obj = _obj, fieldName = "root" };
-			rootNode = _deetsTree.AddNode("");
-			rootNode.Tag = ni;
-			if (NodeNeedsChildren(_obj)) rootNode.Children.Add("placeholder");
-			UpdateNode(rootNode);
+			_rootNode = _deetsTree.AddNode("");
+			_rootNode.Tag = ni;
+			if (NodeNeedsChildren(_obj)) _rootNode.Children.Add("placeholder");
+			UpdateNode(_rootNode);
 
 			_deetsTree.NodeExpandedChanged += DeetsTree_NodeExpandedStateChanged;
 
-			treeContextMenu = new();
+			_treeContextMenu = new();
 			ToolStripMenuItem item = new("Address: ?");
-			treeContextMenu.Items.Add(item);
+			_treeContextMenu.Items.Add(item);
 			item.Click += (s, e) =>
 			{
 				TreeNode? node = _deetsTree.SelectedNode;
@@ -80,7 +70,7 @@ namespace Deets_NSMB
 				uint addr = ((NodeInfo)node.Tag).obj.address;
 				if (addr != 0) Clipboard.SetText(addr.ToString("X"));
 			};
-			treeContextMenu.Opened += (s, e) =>
+			_treeContextMenu.Opened += (s, e) =>
 			{
 				TreeNode? node = _deetsTree.SelectedNode;
 				if (node == null || node.Tag == null) return;
@@ -89,7 +79,32 @@ namespace Deets_NSMB
 				else item.Text = "NO ADDRESS";
 			};
 
-			_deetsTree.ContextMenuStrip = treeContextMenu;
+			_deetsTree.ContextMenuStrip = _treeContextMenu;
+		}
+
+		public void UpdateInstance(Instance? obj)
+		{
+			// This is only meant to handle null + address change. A given obj should have the same guid and type
+			if (obj == null)
+			{
+				Text = $"{guid}: despawned";
+				_deetsTree.Visible = false;
+				return;
+			}
+			if (_obj != null && obj.address == _obj.address) return; // nothing to do
+
+			_obj = obj;
+
+			Text = $"{guid}: {obj.type.Name} at {obj.address:X}";
+			NodeInfo ni = (NodeInfo)_rootNode.Tag!;
+			ni.obj = obj;
+			_deetsTree.Visible = true;
+
+			_deetsTree.BeginChange();
+			UpdateNode(_rootNode);
+			if (_rootNode.Expanded)
+				PopulateNode(_rootNode);
+			_deetsTree.EndChange();
 		}
 
 		private void DeetsTree_NodeExpandedStateChanged(Tree sender, Tree.NodeEventArgs e)
@@ -125,7 +140,7 @@ namespace Deets_NSMB
 		public void UpdateDeets()
 		{
 			_deetsTree.BeginChange();
-			UpdateDeets(rootNode);
+			UpdateDeets(_rootNode);
 			_deetsTree.EndChange();
 		}
 
@@ -151,19 +166,31 @@ namespace Deets_NSMB
 			NodeInfo ni = (NodeInfo)node.Tag!;
 			string text;
 			if (ni.obj.type is Pointer pt)
+			{
 				text = $"{ni.fieldName}: pointer to {pt.Pointee.Name} at {ni.obj.type.Read(_memory, ni.obj.address)}";
+				// if expanded and the address changed, re-populate
+				if (node.Expanded && node.Children.Count != 0)
+				{
+					uint oldAddress = ((NodeInfo)node.Children[0].Tag!).obj.address;
+					if (oldAddress != pt.ReadPointedAddress(_memory, ni.obj.address))
+					{
+						PopulateNode(node);
+					}
+				}
+			}
 			else if (ni.obj.type is Primitive_Void)
 				text = $"{ni.fieldName}: void";
 			else
 				text = $"{ni.fieldName}: {ni.obj.type.Read(_memory, ni.obj.address)}";
-			if (node.Text != text) // setting Text is very slow
-				node.Text = text;
+			node.Text = text;
 		}
 
 		private void PopulateNode(TreeNode parentNode)
 		{
 			NodeInfo parentInfo = (NodeInfo)parentNode.Tag!;
 			Instance obj = parentInfo.obj;
+			bool repopulating = parentInfo.populated;
+			int index = 0;
 			parentInfo.populated = true;
 
 			if (obj.type is Pointer pt)
@@ -174,26 +201,39 @@ namespace Deets_NSMB
 				obj = new Instance(pt.Pointee, pointee, _memory);
 			}
 
+			void MakeNode(NodeInfo ni)
+			{
+				if (!repopulating)
+				{
+					TreeNode node = parentNode.Children.Add("");
+					node.Tag = ni;
+					UpdateNode(node);
+					if (NodeNeedsChildren(ni.obj)) node.Children.Add("placeholder");
+				}
+				else
+				{
+					TreeNode node = parentNode.Children[index];
+					index++;
+					node.Tag = ni;
+					UpdateNode(node);
+					if (node.Expanded) PopulateNode(node);
+				}
+			}
+
 			if (obj.type is ArrayType at)
 			{
 				for (int i = 0; i < at.ArrayLength; i++)
 				{
 					uint addr = obj.address + (uint)(i * at.BaseType.Size);
 					NodeInfo ni = new() { obj = new Instance(at.BaseType, addr, _memory), fieldName = i.ToString() };
-					TreeNode node = parentNode.Children.Add("");
-					node.Tag = ni;
-					UpdateNode(node);
-					if (NodeNeedsChildren(ni.obj)) node.Children.Add("placeholder");
+					MakeNode(ni);
 				}
 			}
 			else if (obj.type is Pointer pt2)
 			{
 				// we had a pointer-to-pointer; already dereferenced once
 				NodeInfo ni = new() { obj = new Instance(pt2, obj.address, _memory), fieldName = "0" };
-				TreeNode node = parentNode.Children.Add("");
-				node.Tag = ni;
-				UpdateNode(node);
-				if (NodeNeedsChildren(ni.obj)) node.Children.Add("placeholder");
+				MakeNode(ni);
 			}
 			else
 			{
@@ -204,10 +244,7 @@ namespace Deets_NSMB
 					{
 						uint addr = obj.address + kvp.Value.offset;
 						NodeInfo ni = new() { obj = new Instance(ft, addr, _memory), fieldName = kvp.Key };
-						TreeNode node = parentNode.Children.Add("");
-						node.Tag = ni;
-						UpdateNode(node);
-						if (NodeNeedsChildren(ni.obj)) node.Children.Add("placeholder");
+						MakeNode(ni);
 					}
 					else
 					{

@@ -40,9 +40,11 @@ namespace Deets_NSMB
 			get => _text;
 			set
 			{
-				_text = value;
-				TextChanged?.Invoke(this);
-
+				if (_text != value)
+				{
+					_text = value;
+					TextChanged?.Invoke(this);
+				}
 			}
 		}
 
