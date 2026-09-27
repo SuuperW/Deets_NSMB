@@ -28,6 +28,9 @@ namespace Deets_NSMB
 		[RequiredService]
 		public IEmulator Emulator { get; set; } = null!;
 
+		[RequiredService]
+		public IDebuggable DebugCore { get; set; } = null!;
+
 		private JsonObject _config;
 
 		private class ObjectForListBox
@@ -231,6 +234,8 @@ namespace Deets_NSMB
 			// basic deets
 			if (_drawBasicWatchesBox.Value == -1) Gui.ClearText();
 			else DrawBasicWatches();
+
+			_rngForm?.UpdateAfter();
 		}
 
 		private void DrawBasicWatches()

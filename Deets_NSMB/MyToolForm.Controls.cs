@@ -11,8 +11,12 @@ namespace Deets_NSMB
 		private CheckBox _drawObjectsBox = null!;
 		private NumericUpDown _drawBasicWatchesBox = null!;
 
+		private Panel _ghostPanel = null!;
 		private NumericUpDown _ghostOffsetBox = null!;
 		private Button _recordGhostButton = null!;
+
+		private Button _rngButton = null!;
+		private RngForm? _rngForm;
 
 		private void InitializeComponents()
 		{
@@ -21,6 +25,31 @@ namespace Deets_NSMB
 			InitializeObjectsPanel();
 			InitializeDrawingPanel();
 			InitializeGhostPanel();
+
+			_rngButton = new()
+			{
+				Location = new(5, _ghostPanel.Bottom + 3),
+				Text = "RNG",
+				Width = 50,
+			};
+			_rngButton.Click += (_, _) =>
+			{
+				if (_rngForm != null)
+				{
+					if (!_rngForm.Visible)
+					{
+						_rngForm = null;
+					}
+					else
+					{
+						_rngForm.BringToFront();
+						return;
+					}
+				}
+				_rngForm = new RngForm(Memory, DebugCore);
+				_rngForm.Show();
+			};
+			Controls.Add(_rngButton);
 		}
 
 		private void InitializeObjectsPanel()
@@ -101,10 +130,10 @@ namespace Deets_NSMB
 
 		private void InitializeGhostPanel()
 		{
-			Panel ghostPanel = new()
+			_ghostPanel = new()
 			{
 				Location = new(0, 120),
-				Size = new(200, 100),
+				Size = new(200, 60),
 				BorderStyle = BorderStyle.None,
 			};
 
@@ -114,7 +143,7 @@ namespace Deets_NSMB
 				AutoSize = true,
 				Location = new(3, 5),
 			};
-			ghostPanel.Controls.Add(offsetLabel);
+			_ghostPanel.Controls.Add(offsetLabel);
 
 			_ghostOffsetBox = new()
 			{
@@ -123,7 +152,7 @@ namespace Deets_NSMB
 				Minimum = -99999,
 				Width = 40,
 			};
-			ghostPanel.Controls.Add(_ghostOffsetBox);
+			_ghostPanel.Controls.Add(_ghostOffsetBox);
 
 			_recordGhostButton = new()
 			{
@@ -132,9 +161,9 @@ namespace Deets_NSMB
 				Width = 100,
 			};
 			_recordGhostButton.Click += _recordGhostButton_Click;
-			ghostPanel.Controls.Add(_recordGhostButton);
+			_ghostPanel.Controls.Add(_recordGhostButton);
 
-			Controls.Add(ghostPanel);
+			Controls.Add(_ghostPanel);
 		}
 
 		private void _recordGhostButton_Click(object sender, System.EventArgs e)
