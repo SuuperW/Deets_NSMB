@@ -51,7 +51,7 @@ namespace Deets_NSMB
 		internal event Action<TreeNode>? ExpandedChanged;
 		internal event Action<TreeNode>? TextChanged;
 
-		internal TreeNode(string text, TreeNode? parent)
+		internal TreeNode(string text, TreeNode? parent, int? index = null)
 		{
 			Children = new() { Owner = this };
 			Parent = parent;
@@ -59,7 +59,11 @@ namespace Deets_NSMB
 
 			NestingLevel = parent?.NestingLevel + 1 ?? 0;
 
-			parent?.Children.Add(this);
+			if (parent == null) return;
+			if (index == null)
+				parent.Children.Add(this);
+			else
+				parent.Children.Insert(index.Value, this);
 		}
 
 		public TreeNode? GetPreviousNode(bool ignoreChildren)

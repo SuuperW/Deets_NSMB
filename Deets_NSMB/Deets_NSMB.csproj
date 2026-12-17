@@ -33,7 +33,6 @@
 	<ItemGroup>
 		<Compile Update="MyToolForm.cs" />
 		<Compile Update="MyToolForm.Controls.cs" DependentUpon="MyToolForm.cs" />
-		<Compile Update="MyToolForm.Process.cs" DependentUpon="MyToolForm.cs" />
 	</ItemGroup>
 	<ItemGroup>
 		<None Update="deets_nsmb_config.json">

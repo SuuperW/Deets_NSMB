@@ -288,6 +288,8 @@ namespace Deets_NSMB
 			}
 		}
 
+		public IEnumerable<TreeNode> RootNodes => _root.Children;
+
 		// --- selection ---
 		private TreeNode? _lastSelectedNode;
 
@@ -399,6 +401,15 @@ namespace Deets_NSMB
 		public TreeNode AddNode(string text)
 		{
 			TreeNode node = new(text, _root);
+			return node;
+		}
+
+		public TreeNode InsertNode(string text, TreeNode before)
+		{
+			TreeNode parentNode = before.Parent ?? throw new Exception("Inserting before roote?");
+			int index = parentNode.Children.IndexOf(before);
+			Debug.Assert(index != -1, "Node is not a child of its parent!");
+			TreeNode node = new(text, parentNode, index);
 			return node;
 		}
 
@@ -964,6 +975,30 @@ namespace Deets_NSMB
 			ge.DrawLine(pen, new PointF(iconSize / 2, lineWidth * 2), new PointF(iconSize / 2, iconSize-1 - lineWidth * 2));
 		}
 
+		public Point? LocationOfNodeAt(int y)
+		{
+			if (y == -1)
+			{
+				if (_currentY.HasValue)
+					y = _currentY.Value;
+				else
+					return null;
+			}
+
+			y += _vBar.Value;
+			if (_nodeYs[_nodeYs.Count - 1] + NodeHeight <= y)
+				return null;
+			
+			int index = _nodeYs.BinarySearch(y);
+			if (index < 0) index = ~index - 1;
+			if (index < 0) index = 0;
+			TreeNode node = _nodesByY[index];
+			int x = node.NestingLevel * NodeIndentation + _boxWidth + Padding.Left - _hBar.Value;
+
+			int extraY = (y - Padding.Top) % NodeHeight;
+			return new(x - _hBar.Value, y - extraY - _vBar.Value);
+		}
+
 		// --- drawing ---
 
 		private int _currentNodeY = 0;
@@ -1029,10 +1064,18 @@ namespace Deets_NSMB
 			if (recalcScroll) RecalculateScrollBars();
 		}
 
+		protected override void OnVisibleChanged(EventArgs e)
+		{
+			base.OnVisibleChanged(e);
+			if (Visible) FastDraw();
+		}
+
 		protected override void OnPaint(PaintEventArgs e)
 		{
 			_drawRequired = false;
 			_invalidations.Clear();
+
+			if (!Visible) return; // Why does it even let us draw when invisible?
 
 			e.Graphics.Clear(BackColor);
 
@@ -1049,10 +1092,14 @@ namespace Deets_NSMB
 		}
 
 		private List<Rectangle> _invalidations = new();
-		private void ScheduleInvalidate(Rectangle rect)
+		private bool _invalidatingByEndChange = false;
+		protected override void OnInvalidated(InvalidateEventArgs e)
 		{
-			if (_changeBegins == 0) Invalidate(rect);
-			else _invalidations.Add(rect);
+			// A call to BeginChange right after an invalidation can cancel an invalidation, but WE DON'T WANT TO EVER CANCEL.
+			if (!_invalidatingByEndChange) _invalidations.Add(e.InvalidRect);
+			// How incredibly stupid that we need this check.
+			if (Visible)
+				base.OnInvalidated(e);
 		}
 
 		private static Brush _highlightBrush = new SolidBrush(SystemColors.MenuHighlight);
@@ -1096,7 +1143,7 @@ namespace Deets_NSMB
 			if (top > _drawHeight + Padding.Top) return;
 			if (bot < 0) return;
 
-			ScheduleInvalidate(new Rectangle(0, top, Width, NodeHeight));
+			Invalidate(new Rectangle(0, top, Width, NodeHeight));
 		}
 
 		private int _changeBegins = 0;
@@ -1116,14 +1163,17 @@ namespace Deets_NSMB
 			if (_changeBegins == 0)
 			{
 				this.ResumeDrawing();
+				if (_recalcScrollNeeded) RecalculateScrollBars();
+				if (!Visible) return;
 				// We don't clear any state here: a later call to BeginChange -> SuspendDrawing can still happen before OnPaint, and that would cancel the invalidations ... so we'll need to do them again
 				if (_drawRequired) FastDraw();
 				else
 				{
+					_invalidatingByEndChange = true;
 					foreach (Rectangle r in _invalidations)
 						Invalidate(r);
+					_invalidatingByEndChange = false;
 				}
-				if (_recalcScrollNeeded) RecalculateScrollBars();
 			}
 		}
 	}

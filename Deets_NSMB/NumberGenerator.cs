@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace Deets_NSMB
 {
@@ -72,6 +73,40 @@ namespace Deets_NSMB
 				return (EnemyPowerup)broPowerupsMega[GetStandardRandomResult(rawPost, 10)];
 			else
 				return (EnemyPowerup)broPowerupsNoMega[GetStandardRandomResult(rawPost, 10)];
+		}
+
+
+		private const int MAX_CHANGES = 500000;
+		public static int CountRngCalls(uint firstValue, uint endValue)
+		{
+			int count = 0;
+			uint v = firstValue;
+			while (v != endValue && count < MAX_CHANGES)
+			{
+				v = GetNextRngState(v);
+				count++;
+			}
+
+			if (count == MAX_CHANGES)
+			{
+				MessageBox.Show(
+					text: "End state appears to not come after firstState.",
+					caption: "NSMB Deets RNG");
+			}
+			return count;
+		}
+		public static int CountRngCalls(uint start, uint end, int max)
+		{
+			int count = 0;
+			uint v = start;
+			while (v != end && count < max)
+			{
+				v = GetNextRngState(v);
+				count++;
+			}
+
+			if (count == max) return -1;
+			else return count;
 		}
 	}
 }
